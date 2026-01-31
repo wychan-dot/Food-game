@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>食物辨認遊戲</title>
+    <style>
+        /* --- 視覺設計：針對視障學生的通達性設計 --- */
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #000000; /* 純黑背景 */
+            color: #ffffff;
+            font-family: "Microsoft JhengHei", "Heiti TC", sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            overflow: hidden;
+        }
+
+        /* 題目文字區 (輔助用，主要靠聽覺) */
+        #question-text {
+            font-size: 2em;
+            margin-bottom: 20px;
+            color: #FFFF00; /* 黃色文字，高對比 */
+            text-align: center;
+        }
+
+        #game-area {
+            display: flex;
+            width: 95%;
+            height: 70%;
+            justify-content: space-around;
+            align-items: center;
+        }
+
+        /* 選項容器 - 加大觸控區 */
+        .option-box {
+            background-color: #333;
+            border: 6px solid #ffffff;
+            border-radius: 20px;
+            width: 45%;
+            height: 100%;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            cursor: pointer;
+            position: relative;
+            /* 點擊效果 */
+            transition: transform 0.1s, background-color 0.2s;
+        }
+
+        .option-box:active {
+            transform: scale(0.95);
+            background-color: #555;
+        }
+
+        /* 圖片設定 */
+        .food-img {
+            max-width: 90%;
+            max-height: 90%;
+            object-fit: contain;
+        }
+
+        /* 重玩按鈕 */
+        #restart-btn {
+            display: none;
+            padding: 20px 50px;
+            font-size: 2em;
+            background-color: #FFFF00;
+            color: #000;
+            border: none;
+            border-radius: 15px;
+            cursor: pointer;
+            margin-top: 20px;
+        }
+
+        /* 啟動聲音按鈕 (瀏覽器限制需要) */
+        #start-overlay {
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.9);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            z-index: 999;
+        }
+        #start-btn {
+            padding: 30px;
+            font-size: 2em;
+            background: #00FF00;
+            border-radius: 20px;
+            cursor: pointer;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="start-overlay">
+        <button id="start-btn">點擊開始遊戲 🔊</button>
+    </div>
+
+    <div id="question-text">準備中...</div>
+
+    <div id="game-area">
+        <div class="option-box" id="left-box" onclick="checkAnswer('left')">
+            <img id="left-img" src="" alt="左邊圖片" class="food-img">
+        </div>
+        <div class="option-box" id="right-box" onclick="checkAnswer('right')">
+            <img id="right-img" src="" alt="右邊圖片" class="food-img">
+        </div>
+    </div>
+
+    <button id="restart-btn" onclick="location.reload()">再玩一次</button>
+
+    <script>
+        // --- 遊戲資料設定 (根據您的要求) ---
+        const questions = [
+            {
+                qText: "請選出青瓜嘅圖片", // 題目文字
+                leftSrc: "cucumber.jpg",   // 左圖檔名
+                rightSrc: "beef.jpg",      // 右圖檔名
+                correctSide: "left",       // 正確邊: left 或 right
+                targetName: "青瓜"         // 用於除錯或顯示
+            },
+            {
+                qText: "請選出洋蔥嘅圖片", // 第二題：白飯 vs 洋蔥(正解)
+                leftSrc: "rice.jpg",
+                rightSrc: "onion.jpg",
+                correctSide: "right",
+                targetName: "洋蔥"
+            },
+            {
+                qText: "請選出蒜米嘅圖片", // 第三題：蒜米(正解) vs 翠玉瓜
+                leftSrc: "garlic.jpg",
+                rightSrc: "zucchini.jpg",
+                correctSide: "left",
+                targetName: "蒜米"
+            },
+            {
+                qText: "請選出豬肉嘅圖片", // 第四題：豬肉(正解) vs 洋蔥
+                leftSrc: "pork.jpg",
+                rightSrc: "onion.jpg",
+                correctSide: "left",
+                targetName: "豬肉"
+            },
+            {
+                qText: "請選出翠玉瓜嘅圖片", // 第五題：雞肉 vs 翠玉瓜(正解)
+                leftSrc: "chicken.jpg",
+                rightSrc: "zucchini.jpg",
+                correctSide: "right",
+                targetName: "翠玉瓜"
+            }
+        ];
+
+        // --- 聲音與邏輯控制 ---
+        let currentQIndex = 0;
+        let isLocked = false; // 防止重複點擊
+        const synth = window.speechSynthesis;
+        let cantoneseVoice = null;
+
+        // 1. 初始化語音 (嘗試尋找廣東話聲音)
+        function initVoice() {
+            const voices = synth.getVoices();
+            // 優先尋找香港粵語 (zh-HK)，如果沒有，嘗試找中文
+            cantoneseVoice = voices.find(v => v.lang === 'zh-HK') || 
+                             voices.find(v => v.lang.includes('zh')) || null;
+        }
+
+        // 確保瀏覽器載入聲音列表
+        if (speechSynthesis.onvoiceschanged !== undefined) {
+            speechSynthesis.onvoiceschanged = initVoice;
+        }
+
+        // 2. 說話功能
+        function speak(text, callback) {
+            // 停止當前正在說的話
+            synth.cancel();
+            
+            const utterance = new SpeechSynthesisUtterance(text);
+            utterance.rate = 0.9; // 語速稍微調慢 (0.1 - 10)
+            utterance.pitch = 1.1; // 語調稍微提高，比較親切
+            utterance.volume = 1; 
+
+            if (cantoneseVoice) {
+                utterance.voice = cantoneseVoice;
+                utterance.lang = 'zh-HK';
+            } else {
+                // 如果找不到特定廣東話包，強制設為 zh-HK 嘗試系統預設
+                utterance.lang = 'zh-HK';
+            }
+
+            // 說完話後執行
+            utterance.onend = function() {
+                if (callback) callback();
+            };
+
+            synth.speak(utterance);
+        }
+
+        // 3. 載入題目
+        function loadQuestion() {
+            if (currentQIndex >= questions.length) {
+                endGame();
+                return;
+            }
+
+            const q = questions[currentQIndex];
+            
+            // 更新畫面
+            document.getElementById('question-text').innerText = `第 ${currentQIndex + 1} 題：${q.qText}`;
+            document.getElementById('left-img').src = q.leftSrc;
+            document.getElementById('right-img').src = q.rightSrc;
+            
+            // 解鎖
+            isLocked = false;
+
+            // 播放題目聲音 (延遲 0.5秒)
+            setTimeout(() => {
+                speak(q.qText);
+            }, 500);
+        }
+
+        // 4. 檢查答案
+        function checkAnswer(side) {
+            if (isLocked) return;
+
+            const q = questions[currentQIndex];
+            
+            if (side === q.correctSide) {
+                // --- 答對 ---
+                isLocked = true; // 鎖定
+                document.getElementById('question-text').innerText = "答對了！好叻呀！";
+                
+                speak("答對了，好叻呀！", () => {
+                    // 聲音講完後，等 1.5 秒跳下一題
+                    setTimeout(() => {
+                        currentQIndex++;
+                        loadQuestion();
+                    }, 1500);
+                });
+
+            } else {
+                // --- 答錯 ---
+                // 不鎖定，允許重試
+                speak("唔啱喎，請試多一次丫！");
+            }
+        }
+
+        // 5. 遊戲結束
+        function endGame() {
+            document.getElementById('game-area').style.display = 'none';
+            document.getElementById('question-text').innerText = "全部完成！你好勁呀！🎉";
+            document.getElementById('restart-btn').style.display = 'block';
+            speak("全部完成！你好勁呀！");
+        }
+
+        // 6. 啟動按鈕邏輯 (解決瀏覽器自動播放限制)
+        document.getElementById('start-btn').addEventListener('click', () => {
+            initVoice(); // 再次確認聲音載入
+            document.getElementById('start-overlay').style.display = 'none';
+            // 播放一個空音訊來「解鎖」聲音引擎
+            speak("遊戲開始", () => {
+                loadQuestion();
+            });
+        });
+
+        // 預先載入聲音列表
+        initVoice();
+
+    </script>
+</body>
+</html>
